@@ -30,7 +30,8 @@ def configure_draft_top1(runner, topk, hot_token_id):
     if (
         head.weight.dtype != torch.float16
         or head.weight.device.type != "cuda"
-        or torch.cuda.get_device_capability(head.weight.device) != (7, 0)
+        or torch.cuda.get_device_capability(head.weight.device)
+        not in ((7, 0), (12, 0))
         or not processor.do_tensor_parallel_all_gather
         or processor.do_tensor_parallel_all_gather_dp_attn
         or processor.use_attn_tp_group

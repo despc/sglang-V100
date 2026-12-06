@@ -693,7 +693,13 @@ class ForwardBatch(ForwardBatchDeepSeekMHAMixin):
         if model_runner.model_is_mrope:
             if (
                 ret.spec_info is not None
-                and getattr(ret.spec_info, "positions", None) is not None
+                and (
+                    getattr(ret.spec_info, "positions", None) is not None
+                    or (
+                        ret.forward_mode.is_draft_extend_v2()
+                        and ret.positions is not None
+                    )
+                )
             ):
                 ret.compute_spec_mrope_positions(model_runner, batch)
             else:
@@ -887,8 +893,11 @@ class ForwardBatch(ForwardBatchDeepSeekMHAMixin):
                 torch.cat(mrope_positions_list, dim=0).unsqueeze(0).repeat(3, 1)
             )
 
-        else:  # target_verify or draft_decode
-            seq_positions = batch.spec_info.positions.view(batch_size, -1)
+        else:  # target_verify, draft_decode, or draft_extend_v2
+            spec_positions = getattr(batch.spec_info, "positions", None)
+            if spec_positions is None:
+                spec_positions = self.positions
+            seq_positions = spec_positions.view(batch_size, -1)
             # Split text-only and mixed batches here because SpecV2 text-only batches can avoid an extra D2H.
             if all(mm_input is None for mm_input in mm_inputs):
                 mrope_delta_tensor = torch.zeros(

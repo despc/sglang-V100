@@ -1937,7 +1937,8 @@ class Qwen4ExpAttentionDecoderLayer(
             or forward_batch.forward_mode.is_idle()
             or getattr(forward_batch, "return_logprob", False)
             or is_dp_attention_enabled()
-            or torch.cuda.get_device_capability(hidden_states.device) != (7, 0)
+            or torch.cuda.get_device_capability(hidden_states.device)
+            not in ((7, 0), (12, 0))
         ):
             return None
         mode = forward_batch.forward_mode

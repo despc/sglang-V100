@@ -366,7 +366,7 @@ class EagleDraftWorker(BaseDraftWorker):
         qsa_graph_backend = None
         if (
             _is_cuda
-            and torch.cuda.get_device_capability() == (7, 0)
+            and torch.cuda.get_device_capability() in ((7, 0), (12, 0))
             and os.environ.get("SGLANG_SM70_QSA_DRAFT_EXTEND_GRAPH", "1") == "1"
             and self.draft_runner.model_config.hf_config.architectures
             == ["Qwen4ExpForCausalLMMTP"]
@@ -501,9 +501,18 @@ class EagleDraftWorker(BaseDraftWorker):
         seq_lens_sum = batch.seq_lens_sum
         if seq_lens_sum is None:
             if tree_mask_buf is None:
-                max_context_len = (
-                    self.target_worker.model_runner.attn_backend.max_context_len
-                )
+                attn_backend = self.target_worker.model_runner.attn_backend
+                max_context_len = getattr(attn_backend, "max_context_len", None)
+                if max_context_len is None and hasattr(
+                    attn_backend, "full_attn_backend"
+                ):
+                    max_context_len = getattr(
+                        attn_backend.full_attn_backend, "max_context_len", None
+                    )
+                if not max_context_len:
+                    max_context_len = (
+                        self.target_worker.model_runner.model_config.context_len
+                    )
                 seq_lens_sum = batch.seq_lens.shape[0] * max_context_len
             else:
                 # tree_mask_buf preallocated -> kernel ignores seq_lens_sum.

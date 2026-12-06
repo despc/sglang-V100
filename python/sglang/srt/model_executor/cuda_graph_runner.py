@@ -1336,7 +1336,11 @@ class CudaGraphRunner:
             buffers.encoder_lens[:bs] if self.is_encoder_decoder else None,
             self.capture_forward_mode,
             forward_batch.spec_info,
-            seq_lens_cpu=buffers.seq_lens_cpu[:bs],
+            seq_lens_cpu=(
+                None
+                if forward_batch.seq_lens_cpu is None
+                else buffers.seq_lens_cpu[:bs]
+            ),
         )
         attn_backend._replay_forward_batch = None
 
