@@ -2403,7 +2403,16 @@ class ModelRunner(ModelRunnerKVCacheMixin):
         # invalid forward, warming that path does not compile a serving shape.
         if self.is_generation and not self.is_draft_worker and not self.server_args.enable_dp_attention:
             major, _ = torch.cuda.get_device_capability()
-            if major == 7:
+            has_sm70 = major == 7
+            if self.tp_size > 1:
+                sm70_flag = torch.tensor(
+                    [1 if has_sm70 else 0], dtype=torch.int32, device=self.device
+                )
+                dist.all_reduce(
+                    sm70_flag, op=dist.ReduceOp.MAX, group=self.tp_group.device_group
+                )
+                has_sm70 = bool(sm70_flag.item())
+            if has_sm70 and os.environ.get("SGLANG_SKIP_SM70_PREFILL_WARMUP", "0") != "1":
                 # TileLang's paged-prefill cache key contains the request batch
                 # size.  Warm both the overwhelmingly common first-chat batch
                 # of one and the existing two-request shape before readiness.
@@ -2436,7 +2445,17 @@ class ModelRunner(ModelRunnerKVCacheMixin):
         if self.device != "cuda" or self.server_args.sampling_backend != "flashinfer":
             return
         major, _ = torch.cuda.get_device_capability()
-        if major != 7:
+        is_sm70 = major == 7
+        has_sm70 = is_sm70
+        if self.tp_size > 1:
+            sm70_flag = torch.tensor(
+                [1 if is_sm70 else 0], dtype=torch.int32, device=self.device
+            )
+            dist.all_reduce(
+                sm70_flag, op=dist.ReduceOp.MAX, group=self.tp_group.device_group
+            )
+            has_sm70 = bool(sm70_flag.item())
+        if not has_sm70:
             return
 
         from flashinfer.sampling import top_k_top_p_sampling_from_probs
@@ -2453,7 +2472,7 @@ class ModelRunner(ModelRunnerKVCacheMixin):
             torch.get_device_module(self.device).synchronize()
 
         warmup_error = None
-        if self.tp_rank == 0:
+        if self.tp_rank == 0 and is_sm70:
             try:
                 run_once()
             except Exception as exc:  # propagate failure without stranding peers
@@ -2471,7 +2490,7 @@ class ModelRunner(ModelRunnerKVCacheMixin):
                 "SM70 FlashInfer sampling warmup failed"
             ) from warmup_error
 
-        if self.tp_rank != 0:
+        if self.tp_rank != 0 and is_sm70:
             try:
                 run_once()
             except Exception as exc:

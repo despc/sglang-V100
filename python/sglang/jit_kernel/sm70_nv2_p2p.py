@@ -44,6 +44,9 @@ def _load_ext():
         return _EXT
     if _EXT_FAILED:
         return None
+    if not torch.cuda.is_available() or torch.cuda.get_device_capability() != (7, 0):
+        _EXT_FAILED = True
+        return None
     src = Path(__file__).resolve().parent / "csrc" / "sm70_nv2_p2p.cu"
     env_dir = os.environ.get("SGLANG_SM70_NV2_BUILD_DIR")
     if env_dir:
