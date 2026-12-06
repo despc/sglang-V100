@@ -80,11 +80,14 @@ def _is_dflash2(config) -> bool:
 
 
 def _use_sm70_bf16_emulation(config) -> bool:
-    """Use range-preserving BF16 arithmetic for BF16 drafts on SM70."""
+    """Use range-preserving BF16 arithmetic for BF16 drafts on SM70 or FP16 TP."""
     return (
         (_is_laguna_dflash(config) or _is_dflash2(config))
         and torch.cuda.is_available()
-        and torch.cuda.get_device_capability()[0] < 8
+        and (
+            torch.cuda.get_device_capability()[0] < 8
+            or torch.get_default_dtype() == torch.float16
+        )
     )
 
 

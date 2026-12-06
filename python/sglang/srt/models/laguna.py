@@ -71,15 +71,21 @@ LAGUNA_SM70_WIDE_OUTPUT_SCALE = 256.0
 
 
 def get_laguna_wide_output_scale() -> float:
-    """Return the projection scale needed for BF16-trained Laguna on SM70."""
-    if torch.cuda.is_available() and torch.cuda.get_device_capability()[0] < 8:
+    """Return the projection scale needed for BF16-trained Laguna on SM70 or FP16 TP."""
+    if torch.cuda.is_available() and (
+        torch.cuda.get_device_capability()[0] < 8
+        or torch.get_default_dtype() == torch.float16
+    ):
         return LAGUNA_SM70_WIDE_OUTPUT_SCALE
     return 1.0
 
 
 def get_laguna_gate_up_input_scale() -> float:
-    """Return the W13 input scale used by Laguna's SM70 compatibility path."""
-    if torch.cuda.is_available() and torch.cuda.get_device_capability()[0] < 8:
+    """Return the W13 input scale used by Laguna's SM70/FP16 compatibility path."""
+    if torch.cuda.is_available() and (
+        torch.cuda.get_device_capability()[0] < 8
+        or torch.get_default_dtype() == torch.float16
+    ):
         return LAGUNA_SM70_GATE_UP_INPUT_SCALE
     return 1.0
 

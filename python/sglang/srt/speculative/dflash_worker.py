@@ -117,6 +117,15 @@ def _resolve_dflash_draft_attention_backend(draft_backend: Optional[str]) -> str
         return "triton" if torch.version.hip else "flashinfer"
 
     if draft_backend in ("tilelang_fa_v100", "flash_attn_v100"):
+        if torch.cuda.is_available() and torch.cuda.get_device_capability()[0] >= 8:
+            fallback = "triton"
+            logger.info(
+                "DFLASH draft worker: %r is SM70-only; using %r on SM%d%d.",
+                draft_backend,
+                fallback,
+                *torch.cuda.get_device_capability(),
+            )
+            return fallback
         # The native SM70 path selects causality and the left window from each
         # RadixAttention layer. This is important for Qwen3.6 DFlash, whose
         # draft interleaves causal SWA and bidirectional full attention.

@@ -1,4 +1,5 @@
 import logging
+import os
 from typing import List, Optional
 
 import torch
@@ -129,6 +130,8 @@ class DFlashWorkerV2(DFlashWorker):
     """
 
     def _draft_kv_cache_dtype(self, server_args: ServerArgs) -> str:
+        if os.environ.get("SGLANG_DFLASH_DRAFT_KV_FP16", "0") == "1":
+            return "auto"
         # On Volta (SM70), fp8_e5m2 is natively supported end-to-end by
         # sm70_fp8_e5m2_cache_write and sm70_dflash_sliding_verify (zero-LUT
         # __byte_perm unpack), keeping draft KV aligned with pool_configurator's
