@@ -469,7 +469,7 @@ def qsa_mqa_decode(
 ) -> torch.Tensor:
     if (
         q.is_cuda
-        and get_device_capability(q.device.index) == (7, 0)
+        and get_device_capability(q.device.index) in ((7, 0), (12, 0))
         and q.dtype == torch.float16
         and q.shape[0] > 0
         and q.shape[1:] == (4, 128)

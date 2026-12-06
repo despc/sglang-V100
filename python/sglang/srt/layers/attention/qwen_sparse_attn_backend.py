@@ -2200,7 +2200,7 @@ class QwenSparseAttnBackend(AttentionBackend):
                 or QwenSparseAttnBackend._is_speculative_paged_mode(forward_mode)
             )
             and q.is_cuda
-            and torch.cuda.get_device_capability(q.device) == (7, 0)
+            and torch.cuda.get_device_capability(q.device) in ((7, 0), (12, 0))
             and q.dtype == torch.float16
             and q.ndim == 3
             and q.shape[1:] in ((4, 256), (6, 256), (8, 256), (12, 256))

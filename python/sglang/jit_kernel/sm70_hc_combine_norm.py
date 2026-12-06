@@ -21,7 +21,7 @@ def supported(layer, y, residuals, norm):
         or len(residuals) not in (2, 3)
         or not y.is_cuda
         or y.dtype != torch.float16
-        or torch.cuda.get_device_capability(y.device) != (7, 0)
+        or torch.cuda.get_device_capability(y.device) not in ((7, 0), (12, 0))
     ):
         return False
     r, n = residuals[:2]

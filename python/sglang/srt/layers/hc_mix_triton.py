@@ -104,7 +104,7 @@ def sm70_hc_down_gemv_silu_supported(
 ) -> bool:
     return (
         x.is_cuda
-        and torch.cuda.get_device_capability(x.device) == (7, 0)
+        and torch.cuda.get_device_capability(x.device) in ((7, 0), (12, 0))
         and x.dtype == torch.float16
         and w_down.dtype == torch.float16
         and w_up.dtype == torch.float16

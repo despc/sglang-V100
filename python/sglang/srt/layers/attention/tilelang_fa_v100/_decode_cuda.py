@@ -265,7 +265,7 @@ def sm70_cuda_qsa_decode(
         and heads in (4, 6)
         and dim == 256
         and max_splits <= 160
-        and torch.cuda.get_device_capability(q.device) == (7, 0)
+        and torch.cuda.get_device_capability(q.device) in ((7, 0), (12, 0))
         and os.environ.get("SGLANG_SM70_QSA_COMBINE", "1") == "1"
     ):
         from sglang.jit_kernel.sm70_qsa_combine import combine
@@ -277,6 +277,36 @@ def sm70_cuda_qsa_decode(
             indices.shape[1],
             QSA_DECODE_TOKENS_PER_SPLIT,
         )
+    if torch.cuda.get_device_capability(q.device) != (7, 0):
+        # Exact log2 split-KV combine in PyTorch for non-SM70 (e.g. SM120 Blackwell)
+        # where sm70_qsa_combine / TileLang SM70 combine is not used.
+        num_tokens = torch.minimum(
+            seq_lens, torch.full_like(seq_lens, int(indices.shape[1]))
+        )
+        num_splits = torch.clamp(
+            (num_tokens + QSA_DECODE_TOKENS_PER_SPLIT - 1)
+            // QSA_DECODE_TOKENS_PER_SPLIT,
+            min=1,
+            max=max_splits,
+        )
+        split_ids = torch.arange(max_splits, device=q.device).unsqueeze(0)
+        valid = (
+            (split_ids < num_splits.unsqueeze(1)).unsqueeze(-1)
+            & torch.isfinite(partial_lse)
+            & (partial_lse > -1e20)
+        )
+        lse_ln = partial_lse * math.log(2.0)
+        lse_masked = torch.where(valid, lse_ln, torch.full_like(lse_ln, float("-inf")))
+        weights = torch.softmax(lse_masked, dim=1)
+        weights = torch.where(valid, weights, torch.zeros_like(weights))
+        # Mask out uninitialized partial_o slices BEFORE multiplying so NaN/Inf * 0.0 cannot poison the sum!
+        partial_clean = torch.where(
+            valid.unsqueeze(-1),
+            partial_o.float(),
+            torch.zeros((), device=q.device, dtype=torch.float32),
+        )
+        return (partial_clean * weights.unsqueeze(-1)).sum(dim=1).to(q.dtype)
+
     from ._kernels_paged_decode import _decode_combine_kernel
 
     combine = _decode_combine_kernel(
