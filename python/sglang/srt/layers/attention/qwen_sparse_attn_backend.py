@@ -1832,7 +1832,7 @@ class QwenSparseAttnBackend(AttentionBackend):
         return (
             forward_batch.forward_mode.is_extend()
             and q.is_cuda
-            and torch.cuda.get_device_capability(q.device) == (7, 0)
+            and torch.cuda.get_device_capability(q.device) in ((7, 0), (12, 0))
             and q.dtype == torch.float16
             and q.ndim == 3
             and q.shape[0] > 0
