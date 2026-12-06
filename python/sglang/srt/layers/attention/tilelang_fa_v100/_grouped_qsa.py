@@ -67,6 +67,7 @@ def can_use_grouped_qsa(q, k, v, indices, page_size):
         os.environ.get("SGLANG_SM70_QSA_GROUPED_PREFILL", "0") == "1"
         and page_size == 16
         and q.is_cuda
+        and torch.cuda.get_device_capability(q.device) == (7, 0)
         and q.dtype == torch.float16
         and q.ndim == 3
         and tuple(q.shape[1:]) in ((6, 256), (4, 256))
