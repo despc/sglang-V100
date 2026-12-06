@@ -7,6 +7,7 @@
 #     (full 300 GB/s NV2 P2P + Branch-HC on NVLink; safe NCCL fallback on PCIe cards)
 #   - Variant: fp8 (Qwen/Qwen4-35B-A3B-FP8; set --variant bf16 or QWEN4_VARIANT=bf16 for full weights)
 #   - Spec:    dflash2 (RadixArk/Qwen4-35B-A3B-Dflash2 block-4; set DFLASH_BLOCK_SIZE=8 for pure math or --spec none|mtp)
+#   - Scheduling: one running request and CUDA Graph batch size 1
 #   - Context: 1,048,576 (1M native context) + HiCache pinned Host RAM KV/Mamba/PLE/DFlash2 offload ON
 #   - Parsers: --reasoning-parser qwen4, --tool-call-parser qwen4, --enable-multimodal DEFAULT ON
 #   - Startup: .v100w instant pre-packed rank weight loader DEFAULT ON (~4s warm load)
@@ -52,6 +53,7 @@ Common Flags:
 
 Zero-config defaults:
   - Auto-detects 4x32, 4x16, or 2x32 GPUs AND NVLink vs PCIe automatically
+  - One running request and CUDA Graph batch size 1
   - 1M context (1,048,576) + HiCache pinned Host RAM KV/Mamba/PLE/DFlash2 offload ON
   - Reasoning parser (qwen4), tool-call parser (qwen4), multimodal vision, DFlash2-4 ON
   - .v100w instant warm startup ON (saved to $HF_HOME/v100w-packs)
@@ -118,6 +120,18 @@ while (( $# )); do
             ;;
         --spec=*)
             q4_spec="${1#*=}"
+            shift
+            ;;
+        --max-running-requests)
+            [[ ${2:-} =~ ^[0-9]+$ ]] || { echo "Missing value for $1" >&2; exit 2; }
+            shift 2
+            ;;
+        --cuda-graph-bs)
+            [[ ${2:-} =~ ^[0-9]+$ ]] || { echo "Missing value for $1" >&2; exit 2; }
+            shift 2
+            while [[ ${1:-} =~ ^[0-9]+$ ]]; do shift; done
+            ;;
+        --max-running-requests=*|--cuda-graph-bs=*)
             shift
             ;;
         -h|--help)
@@ -202,7 +216,7 @@ start() {
     for q4_key in \
         HF_TOKEN HF_HUB_OFFLINE HF_ENDPOINT MODEL_PATH DRAFT_MODEL SERVED_MODEL_NAME \
         REASONING_PARSER TOOL_CALL_PARSER MULTIMODAL KV_CACHE_DTYPE \
-        CONTEXT_LENGTH MAX_RUNNING_REQUESTS MAX_MAMBA_CACHE_SIZE MEM_FRACTION \
+        CONTEXT_LENGTH MAX_MAMBA_CACHE_SIZE MEM_FRACTION \
         CHUNKED_PREFILL_SIZE MAX_PREFILL_TOKENS TP_SIZE QWEN4_INTERCONNECT \
         SGLANG_SM70_FAST_PACK SGLANG_SM70_FAST_PACK_DIR DFLASH_BLOCK_SIZE \
         MTP_STEPS MTP_DRAFT_TOKENS HICACHE HICACHE_SIZE HICACHE_RATIO HICACHE_WRITE_POLICY \
@@ -220,7 +234,8 @@ start() {
         --env "QWEN4_PROFILE=$q4_profile" \
         --env "QWEN4_SPEC=$q4_spec" \
         "${q4_env[@]}" "$q4_image" \
-        bash /opt/sglang/scripts/serve_qwen4_35b_a3b_v100.sh --port "$q4_port" "${q4_pass_args[@]}"
+        bash /opt/sglang/scripts/serve_qwen4_35b_a3b_v100.sh --port "$q4_port" "${q4_pass_args[@]}" \
+        --max-running-requests=1 --cuda-graph-bs=1
     echo "Starting Qwen4-35B-A3B on http://0.0.0.0:$q4_port/v1 (variant=$q4_variant, profile=$q4_profile, spec=$q4_spec, 1M ctx + HiCache + DFlash2 + reasoning/tools/vision + .v100w ON)."
     echo "Follow progress: bash $q4_script_path logs"
 }

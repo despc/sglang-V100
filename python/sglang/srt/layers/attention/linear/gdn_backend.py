@@ -99,13 +99,19 @@ class GDNKernelDispatcher:
         elif prefill_backend.is_tilelang():
             if not is_cuda():
                 raise ValueError("GDN TileLang backend requires CUDA")
-            if tilelang_kernel is None:
-                from sglang.srt.layers.attention.linear.kernels.gdn_tilelang import (
-                    TileLangGDNKernel,
-                )
+            # TileLang GDN prefill is specialized for Volta. A heterogeneous
+            # TP group can select it on SM70 while continuing to use Triton on
+            # the other ranks.
+            if torch.cuda.get_device_capability() == (7, 0):
+                if tilelang_kernel is None:
+                    from sglang.srt.layers.attention.linear.kernels.gdn_tilelang import (
+                        TileLangGDNKernel,
+                    )
 
-                tilelang_kernel = TileLangGDNKernel()
-            self.extend_kernel = tilelang_kernel
+                    tilelang_kernel = TileLangGDNKernel()
+                self.extend_kernel = tilelang_kernel
+            else:
+                self.extend_kernel = triton_kernel
         elif prefill_backend.is_cutedsl():
             if not is_cuda():
                 raise ValueError("GDN CuTe DSL backend requires CUDA")

@@ -1,4 +1,4 @@
-"""Fuse HC residual application with the following grouped norm on Volta."""
+"""Fuse HC residual application with the following grouped norm."""
 
 import os
 
@@ -16,13 +16,20 @@ def supported(layer, y, residuals, norm):
         or h not in (2560, 2048)
         or getattr(norm, "group_size", None) != h
         or y.ndim != 2
-        or not (1 <= y.shape[0] <= 128)
+        or y.shape[0] == 0
         or y.shape[1] != h
         or len(residuals) not in (2, 3)
         or not y.is_cuda
         or y.dtype != torch.float16
-        or torch.cuda.get_device_capability(y.device) not in ((7, 0), (12, 0))
     ):
+        return False
+    capability = torch.cuda.get_device_capability(y.device)
+    if capability not in ((7, 0), (12, 0)):
+        return False
+    # Large H=2048 chunks benefit from this fusion on SM120. Keep the
+    # existing large-batch routes on Volta and for smaller prefill chunks.
+    rows = y.shape[0]
+    if rows > 128 and not (capability == (12, 0) and h == 2048 and rows >= 4096):
         return False
     r, n = residuals[:2]
     w, gamma = layer.block_inject_weight.weight, norm.weight

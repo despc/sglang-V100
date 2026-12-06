@@ -469,6 +469,24 @@ class GroupCoordinator:
 
             self._sm70_nv2_p2p = init_nv2_p2p(self)
 
+        # Zero-copy mapped host-SHM 1-shot collectives for PCIe-only TP4
+        # (heterogeneous V100 + Blackwell without CUDA P2P).
+        self._shm_custom_ar = None
+        if (
+            self.world_size == 4
+            and group_name == "tp"
+            and torch_distributed_backend == "nccl"
+            and not recovered_rank
+            and not self._sm70_nv2_p2p
+            and os.environ.get("SGLANG_SHM_CUSTOM_AR", "0") == "1"
+            and torch.cuda.is_available()
+        ):
+            from sglang.jit_kernel.shm_custom_ar import init_shm_custom_ar
+
+            self._shm_custom_ar = init_shm_custom_ar(
+                self.rank_in_group, self.cpu_group, self.device
+            )
+
     def __repr__(self):
         return (
             f"ranks={self.ranks} rank={self.rank} local_rank={self.local_rank} use_pynccl={self.use_pynccl} "
@@ -635,6 +653,11 @@ class GroupCoordinator:
 
                 if can_all_reduce_2shot(input_):
                     return all_reduce_2shot_f16(input_)
+
+        shm = self._shm_custom_ar
+        if shm is not None and not is_in_piecewise_cuda_graph():
+            if shm.can_all_reduce(input_):
+                return shm.all_reduce(input_)
 
         outplace_all_reduce_method = None
         if (
@@ -872,6 +895,15 @@ class GroupCoordinator:
 
             if can_all_gather(output, input):
                 all_gather_f16(output, input)
+                return
+        shm = self._shm_custom_ar
+        if (
+            shm is not None
+            and not is_in_piecewise_cuda_graph()
+            and not self.is_symmetric_memory_enabled()
+        ):
+            if shm.can_all_gather(output, input):
+                shm.all_gather(output, input)
                 return
         if _is_npu or _is_xpu:
             self._all_gather_into_tensor(output, input)
@@ -1437,6 +1469,7 @@ class GroupCoordinator:
         return tensor
 
     def destroy(self):
+        self._shm_custom_ar = None
         if self.device_group is not None:
             torch.distributed.destroy_process_group(self.device_group)
             self.device_group = None

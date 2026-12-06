@@ -1180,8 +1180,8 @@ dflash_sliding_verify_combine_kernel(
 // logical QSA indices are resolved through req_to_token in the load phase;
 // this avoids materializing and converting the entire accumulated context on
 // every 8K serving chunk.
-template <typename KV, int kGroup>
-__global__ void __launch_bounds__(kThreads, 1)
+template <typename KV, int kGroup, int kPrefillThreads>
+__global__ void __launch_bounds__(kPrefillThreads, 1)
 qsa_prefill_kernel(const __half* __restrict__ q,
                    const KV* __restrict__ k_cache,
                    const KV* __restrict__ v_cache,
@@ -1213,7 +1213,7 @@ qsa_prefill_kernel(const __half* __restrict__ q,
   const bool is_compute_warp = warp < kGroup;
   const float scale_log2 = score_scale * kLog2E;
 
-  for (int i = tid; i < kGroup * kDim; i += kThreads) {
+  for (int i = tid; i < kGroup * kDim; i += kPrefillThreads) {
     qs[i] = q[(int64_t)query * kGroup * kDim + i];
   }
 
@@ -1250,7 +1250,7 @@ qsa_prefill_kernel(const __half* __restrict__ q,
     }
     __syncthreads();
 
-    load_kv_tile<KV>(k_cache, v_cache, slots, tile_tokens, tid, ks, vs);
+    load_kv_tile<KV, kPrefillThreads>(k_cache, v_cache, slots, tile_tokens, tid, ks, vs);
     __syncthreads();
 
     if (is_compute_warp) {
@@ -1589,10 +1589,12 @@ void sm70_qsa_prefill(torch::Tensor q, torch::Tensor k_cache,
                   output.sizes() == q.sizes(),
               "sm70_qsa_prefill output must match Q");
   auto stream = at::cuda::getCurrentCUDAStream();
-  auto launch = [&](auto group_tag) {
+  auto launch = [&](auto group_tag, auto threads_tag) {
     constexpr int kG = decltype(group_tag)::value;
+    constexpr int kPrefillThreads = decltype(threads_tag)::value;
     if (is_e5m2) {
-      qsa_prefill_kernel<uint8_t, kG><<<q.size(0), kThreads, 0, stream>>>(
+      qsa_prefill_kernel<uint8_t, kG, kPrefillThreads>
+          <<<q.size(0), kPrefillThreads, 0, stream>>>(
           reinterpret_cast<const __half*>(q.data_ptr()),
           k_cache.data_ptr<uint8_t>(), v_cache.data_ptr<uint8_t>(),
           req_to_token.data_ptr<int>(), req_indices.data_ptr<int>(),
@@ -1600,7 +1602,8 @@ void sm70_qsa_prefill(torch::Tensor q, torch::Tensor k_cache,
           (int)req_to_token.size(1), (int)indices.size(1),
           (float)softmax_scale, reinterpret_cast<__half*>(output.data_ptr()));
     } else {
-      qsa_prefill_kernel<__half, kG><<<q.size(0), kThreads, 0, stream>>>(
+      qsa_prefill_kernel<__half, kG, kPrefillThreads>
+          <<<q.size(0), kPrefillThreads, 0, stream>>>(
           reinterpret_cast<const __half*>(q.data_ptr()),
           reinterpret_cast<const __half*>(k_cache.data_ptr()),
           reinterpret_cast<const __half*>(v_cache.data_ptr()),
@@ -1610,10 +1613,19 @@ void sm70_qsa_prefill(torch::Tensor q, torch::Tensor k_cache,
           (float)softmax_scale, reinterpret_cast<__half*>(output.data_ptr()));
     }
   };
+  auto launch_for_device = [&](auto group_tag) {
+    // Two KV load iterations with 256 threads reduce the SM120 block
+    // footprint. The 512-thread block is faster on Volta for long chunks.
+    if (at::cuda::getCurrentDeviceProperties()->major == 12) {
+      launch(group_tag, std::integral_constant<int, 256>{});
+    } else {
+      launch(group_tag, std::integral_constant<int, kThreads>{});
+    }
+  };
   if (heads == 6) {
-    launch(std::integral_constant<int, 6>{});
+    launch_for_device(std::integral_constant<int, 6>{});
   } else {
-    launch(std::integral_constant<int, 4>{});
+    launch_for_device(std::integral_constant<int, 4>{});
   }
   C10_CUDA_KERNEL_LAUNCH_CHECK();
 }

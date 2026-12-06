@@ -7,6 +7,7 @@
 #     * Automatically disables NV2 P2P & custom allreduce on PCIe cards so PCIe never breaks
 #   - Variant:  fp8 (Qwen/Qwen4-35B-A3B-FP8; set --variant bf16 or QWEN4_VARIANT=bf16 for BF16->FP16)
 #   - Spec:     dflash2 (RadixArk/Qwen4-35B-A3B-Dflash2 block-4 (DFLASH_BLOCK_SIZE=8 for pure math); set --spec none|mtp to override)
+#   - Scheduling: one running request and CUDA Graph batch size 1
 #   - Context:  1,048,576 (1M native context) + HiCache pinned Host RAM KV/Mamba/PLE/DFlash2 offload ON
 #   - Parsers:  --reasoning-parser qwen4, --tool-call-parser qwen4, --enable-multimodal DEFAULT ON
 #   - Startup:  .v100w instant pre-packed rank weight loader DEFAULT ON (~4s warm weight load)
@@ -108,6 +109,18 @@ while (( $# )); do
       q4_model_arg="${1#*=}"
       shift
       ;;
+    --max-running-requests)
+        [[ ${2:-} =~ ^[0-9]+$ ]] || { echo "Missing value for $1" >&2; exit 2; }
+        shift 2
+        ;;
+    --cuda-graph-bs)
+        [[ ${2:-} =~ ^[0-9]+$ ]] || { echo "Missing value for $1" >&2; exit 2; }
+        shift 2
+        while [[ ${1:-} =~ ^[0-9]+$ ]]; do shift; done
+        ;;
+    --max-running-requests=*|--cuda-graph-bs=*)
+        shift
+        ;;
     -h|--help)
       cat <<'USAGE'
 Usage: serve-qwen4 [PORT] [--port PORT | -p PORT] [--profile auto|4x32|4x16|2x32|nvlink-*|pcie-*]
@@ -322,20 +335,16 @@ case "$q4_base_profile" in
   4x32)
     q4_mem_fraction=${MEM_FRACTION:-0.86}
     q4_context_len=${CONTEXT_LENGTH:-1048576}
-    q4_max_reqs=${MAX_RUNNING_REQUESTS:-16}
     q4_max_mamba=${MAX_MAMBA_CACHE_SIZE:-96}
     q4_chunked_prefill=${CHUNKED_PREFILL_SIZE:-8192}
     q4_max_prefill_tokens=${MAX_PREFILL_TOKENS:-8192}
-    q4_graph_bs=(1 2 4 8 12 16)
     ;;
   4x16)
     q4_mem_fraction=${MEM_FRACTION:-0.78}
     q4_context_len=${CONTEXT_LENGTH:-1048576}
-    q4_max_reqs=${MAX_RUNNING_REQUESTS:-8}
     q4_max_mamba=${MAX_MAMBA_CACHE_SIZE:-48}
     q4_chunked_prefill=${CHUNKED_PREFILL_SIZE:-4096}
     q4_max_prefill_tokens=${MAX_PREFILL_TOKENS:-4096}
-    q4_graph_bs=(1 2 4 8)
     # 16 GB V100s have ~5 GB post-weight headroom; the default 4.5 GB SM70 JIT reserve
     # would starve KV on real 16 GB hardware. 3.0 GB leaves full headroom for DFlash2 + ViT.
     export SGLANG_SM70_JIT_HEADROOM_GB=${SGLANG_SM70_JIT_HEADROOM_GB:-3.0}
@@ -343,11 +352,9 @@ case "$q4_base_profile" in
   2x32)
     q4_mem_fraction=${MEM_FRACTION:-0.86}
     q4_context_len=${CONTEXT_LENGTH:-1048576}
-    q4_max_reqs=${MAX_RUNNING_REQUESTS:-12}
     q4_max_mamba=${MAX_MAMBA_CACHE_SIZE:-64}
     q4_chunked_prefill=${CHUNKED_PREFILL_SIZE:-8192}
     q4_max_prefill_tokens=${MAX_PREFILL_TOKENS:-8192}
-    q4_graph_bs=(1 2 4 8 12)
     ;;
 esac
 
@@ -611,11 +618,9 @@ cmd=(
   --port "$q4_port"
   --mem-fraction-static "$q4_mem_fraction"
   --context-length "$q4_context_len"
-  --max-running-requests "$q4_max_reqs"
   --max-mamba-cache-size "$q4_max_mamba"
   --chunked-prefill-size "$q4_chunked_prefill"
   --max-prefill-tokens "$q4_max_prefill_tokens"
-  --cuda-graph-bs "${q4_graph_bs[@]}"
   --mamba-scheduler-strategy extra_buffer
   --mamba-full-memory-ratio 0.2
 )
@@ -848,6 +853,7 @@ esac
 if (( ${#q4_extra_args[@]} )); then
   cmd+=("${q4_extra_args[@]}")
 fi
+cmd+=(--max-running-requests 1 --cuda-graph-bs 1)
 
 echo "[qwen4] Launching ${q4_served_name} on http://${q4_host}:${q4_port}/v1 (spec=${q4_spec}, ctx=${q4_context_len}, reasoning=${q4_reasoning_parser}, tools=${q4_tool_call_parser}, mm=${q4_multimodal}, v100w=${SGLANG_SM70_FAST_PACK})"
 exec "${cmd[@]}"
